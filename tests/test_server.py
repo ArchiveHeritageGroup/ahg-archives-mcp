@@ -450,8 +450,24 @@ class Health(Base):
         if response is not None:
             self.cat.routes[("GET", "cat.example.org/api/v2/descriptions")] = response
         import asyncio
+        server._health_ok_at = 0.0  # each check here is a fresh read
         r = asyncio.run(server.healthz(None))
         return r.status_code, json.loads(r.body)["status"]
+
+    def test_good_read_is_reused_bad_one_is_not(self):
+        import asyncio
+        calls = []
+        def count(request):
+            calls.append(1)
+            return httpx.Response(200 if len(calls) == 1 else 500, text="x")
+        catalogue._client = httpx.Client(transport=httpx.MockTransport(count))
+        self.assertEqual(self._health(None), (200, "ok"))
+        r = asyncio.run(server.healthz(None))  # within HEALTH_OK_FOR: no new read
+        self.assertEqual((r.status_code, len(calls)), (200, 1))
+        server._health_ok_at -= server.HEALTH_OK_FOR  # the good read has expired
+        r = asyncio.run(server.healthz(None))
+        self.assertEqual(json.loads(r.body)["status"], "not_working")
+        self.assertEqual(server._health_ok_at, 0.0)  # a failure is never kept
 
     def test_states(self):
         self.assertEqual(self._health(httpx.Response(200, json={"data": {"results": []}})), (200, "ok"))

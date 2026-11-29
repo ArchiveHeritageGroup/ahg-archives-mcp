@@ -47,6 +47,8 @@ To any published version: set `image: ghcr.io/archiveheritagegroup/ahg-archives-
 
 `/healthz` answers `ok` only when the catalogue answers a real read with the service key; otherwise `unreachable`, `key_refused` or `not_working`. Both services of every hosted client (`clients/*/.env`) are checked too; set `GLAM_HEALTH_URLS` to check a different list.
 
+A good read stands for 60 seconds, so Docker's 30-second probe does not hit the catalogue every time; a failed read is never kept. The monitor waits up to 50 seconds for an answer (the service tries the catalogue twice, at up to 20 seconds each) and alerts only when the same fault is seen on two runs in a row, 10 minutes apart; recovery is reported on the first good run. Before 29 Nov 2026 it waited 20 seconds and alerted on one slow answer, which opened calls for a catalogue that was only slow (CallHub CH-001071 to 001085).
+
 ## When something is wrong
 
 | Symptom | Look at |

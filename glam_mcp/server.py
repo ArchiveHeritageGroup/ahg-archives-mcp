@@ -954,10 +954,11 @@ def propose_translation(
     return _logged("propose_translation", args, ctx, run)
 
 
-@mcp.custom_route("/healthz", methods=["GET"])
-async def healthz(request: Request) -> JSONResponse:
-    """ok only when the catalogue answers a real read with the service key;
-    otherwise unreachable, key_refused or not_working, with 503."""
+HEALTH_OK_FOR = 60.0  # seconds a good catalogue read stands for /healthz
+_health_ok_at = 0.0
+
+
+def _health_read() -> str:
     for attempt in (1, 2):  # one retry, so a single dropped read does not raise an alert
         try:
             r = adapters._client.get(_c.api_base + BACKENDS[_c.backend][2],
@@ -969,6 +970,24 @@ async def healthz(request: Request) -> JSONResponse:
         except Exception as e:
             state = "unreachable"
             print(f"healthz read {attempt} failed: {type(e).__name__}", file=sys.stderr, flush=True)
+    return state
+
+
+@mcp.custom_route("/healthz", methods=["GET"])
+async def healthz(request: Request) -> JSONResponse:
+    """ok only when the catalogue answers a real read with the service key;
+    otherwise unreachable, key_refused or not_working, with 503.
+
+    A good read stands for HEALTH_OK_FOR seconds: Docker probes every 30 s, and
+    each probe used to cost the catalogue a request and a PHP session (29 Nov
+    2026). The read runs in a worker thread, so a slow catalogue no longer holds
+    up every other caller of this service while it waits."""
+    global _health_ok_at
+    if time.monotonic() - _health_ok_at < HEALTH_OK_FOR:
+        state = "ok"
+    else:
+        state = await anyio.to_thread.run_sync(_health_read)
+        _health_ok_at = time.monotonic() if state == "ok" else 0.0
     return JSONResponse({"status": state, "backend": _c.backend, "auth": AUTH_MODE, "source": _c.name, "api": state == "ok"},
                         status_code=200 if state == "ok" else 503)
 

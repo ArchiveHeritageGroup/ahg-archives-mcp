@@ -24,10 +24,19 @@ STATE=${HOME}/.cache/glam-mcp-health
 mkdir -p "$STATE"
 
 for url in $URLS; do
-  status=$(curl -s -m 20 "$url" | python3 -c "import sys,json; print(json.load(sys.stdin).get('status','?'))" 2>/dev/null || echo unreachable)
+  # 50 s: the service itself tries the catalogue twice at up to 20 s each, so a
+  # shorter wait here reported "unreachable" for a catalogue that was only slow
+  # (CallHub CH-001071 to 001085, 25 and 27 Nov 2026).
+  status=$(curl -s -m 50 "$url" | python3 -c "import sys,json; print(json.load(sys.stdin).get('status','?'))" 2>/dev/null || echo unreachable)
   [ -n "$status" ] || status=unreachable
   f="$STATE/$(echo "$url" | tr -c 'a-zA-Z0-9' '_')"
   before=$(cat "$f" 2>/dev/null || echo ok)
+  # A fault must be seen on two runs in a row (10 minutes) before it alerts, so
+  # one slow moment does not open a call; recovery is reported at once.
+  if [ "$status" != ok ] && [ "$before" = ok ]; then
+    if [ "$(cat "$f.pending" 2>/dev/null)" != "$status" ]; then echo "$status" > "$f.pending"; continue; fi
+  fi
+  rm -f "$f.pending"
   echo "$status" > "$f"
   [ "$status" = "$before" ] && continue
   if [ "$status" = ok ]; then title="AHG Archives MCP recovered"; msg="$url answers ok again (was: $before)."
