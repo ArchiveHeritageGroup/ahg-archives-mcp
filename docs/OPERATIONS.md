@@ -49,6 +49,19 @@ To any published version: set `image: ghcr.io/archiveheritagegroup/ahg-archives-
 
 A good read stands for 60 seconds, so Docker's 30-second probe does not hit the catalogue every time; a failed read is never kept. The monitor waits up to 50 seconds for an answer (the service tries the catalogue twice, at up to 20 seconds each) and alerts only when the same fault is seen on two runs in a row, 10 minutes apart; recovery is reported on the first good run. Before 29 Nov 2026 it waited 20 seconds and alerted on one slow answer, which opened calls for a catalogue that was only slow (CallHub CH-001071 to 001085).
 
+### When the catalogue runs on the same host
+
+A service normally reaches the catalogue by its public name, which can send the traffic out through the router and back. To keep it on the host, add a `docker-compose.override.yml` beside the client's `docker-compose.yml` and recreate that service:
+
+```yaml
+services:
+  signed-in:
+    extra_hosts:
+      - "catalogue.example.org:host-gateway"
+```
+
+`docker compose --project-directory clients/<client> up -d --pull never signed-in`. TLS still checks the catalogue's own name. The catalogue then sees the container's address instead of the public one, so check any rule there that depends on it. A recreate drops the container log: save it first if you need it. To undo, delete the file and run the same command. `clients/` is not in git. On test for one service from 30 Nov 2026 (CallHub CH-001084).
+
 ## When something is wrong
 
 | Symptom | Look at |
