@@ -155,6 +155,10 @@ def _file_url(path: str | None) -> str | None:
 
 def _read_ahg(slug: str, key: str | None) -> dict:
     d = _api("GET", f"/descriptions/{seg(slug)}", key, params={"full": "true"})
+    rights = ric_rights(d["rights"]) if d.get("rights") is not None else None
+    # Withheld means withheld: no thumbnail, reference or IIIF link either, only the
+    # reason (audit SEC-05). The links stay protected by the catalogue as before.
+    withheld = bool(rights and rights["use"] == "withheld")
     return {
         "found": True, "source": _c.name, "url": _url(slug), "slug": slug,
         "title": d.get("title"), "reference_code": d.get("identifier"), "level": d.get("level_of_description"),
@@ -166,12 +170,13 @@ def _read_ahg(slug: str, key: str | None) -> dict:
         "provenance": d.get("provenance"),
         # Rights and Local Contexts labels (AHG API, Workspace shape); absent on
         # catalogues whose API predates them.
-        "rights": ric_rights(d["rights"]) if d.get("rights") is not None else None,
-        "images": [
+        "rights": rights,
+        "images": [] if withheld else [
             {"thumbnail": _file_url(o.get("thumbnail_url")), "reference": _file_url(o.get("reference_url")),
              "iiif_manifest": f"{_c.public_base}/iiif/manifest/{slug}"}
             for o in d.get("digital_objects", []) if o.get("reference_url") or o.get("thumbnail_url")
         ],
+        **({"images_withheld": rights["why"]} if withheld else {}),
     }
 
 
@@ -459,11 +464,13 @@ def ric_workspace(slug: str) -> bool:
 NO_REUSE_LABELS = {"tk_s", "tk_co", "tk_wr", "tk_mr"}
 # PREMIS acts that, when disallowed, mean a file may not be shown or passed on.
 NO_SHOW_ACTS = ("render", "disseminate", "use")
+# How strict a PREMIS grant is; an unknown restriction counts as conditional.
+_STRICTNESS = {"allow": 0, "conditional": 1, "disallow": 2}
 
 
 def ric_rights(*parts: dict | None) -> dict:
     """OpenRiC Workspace rights (v0.0.59), for a record and one of its
-    instantiations (the later part wins for the same act), as the assistant
+    instantiations (the stricter grant wins for the same act), as the assistant
     should read them: the statements, licences and acts in force, the Local
     Contexts labels, and whether the file may be handed over at all.
     use: "withheld" (a no-reuse label, render/disseminate/use disallowed, or
@@ -478,7 +485,11 @@ def ric_rights(*parts: dict | None) -> dict:
                 if v and v.get("code") not in [x["code"] for x in out]:
                     out.append({"code": v.get("code"), "label": v.get("label"), "url": v.get("iri")})
             for act, g in (rule.get("grants") or {}).items():
-                acts[act] = {"restriction": (g or {}).get("restriction"), **({"note": g["note"]} if (g or {}).get("note") else {})}
+                new = {"restriction": (g or {}).get("restriction"), **({"note": g["note"]} if (g or {}).get("note") else {})}
+                # The stricter grant wins, whatever the order of rules or parts
+                # (audit SEC-06): disallow, then conditional, then allow.
+                if act not in acts or _STRICTNESS.get(new["restriction"], 1) > _STRICTNESS.get(acts[act]["restriction"], 1):
+                    acts[act] = new
         for lab in (part or {}).get("labels") or []:
             if lab.get("code") not in [x["code"] for x in labels]:
                 labels.append({"code": lab.get("code"), "label": lab.get("label"), "url": lab.get("iri")})

@@ -406,6 +406,9 @@ def get_iiif_manifest(slug: str, catalogue: str = "", ctx: Context | None = None
         # Visibility is decided by the API first; the manifest is only offered for
         # records this key may read.
         rec = _read_ahg(slug, key)
+        if rec.get("images_withheld"):
+            return {"found": True, "source": _c.name, "url": _url(slug), "title": rec["title"], "withheld": True,
+                    "rights": rec["rights"], "message": "The images are withheld: " + rec["images_withheld"] + "."}
         if not rec["images"]:
             return {"found": False, "error": "no_image", "message": "This record has no viewable images.", "source": _c.name, "url": _url(slug)}
         manifest = f"{_c.public_base}/iiif/manifest/{slug}"
@@ -551,7 +554,7 @@ def get_record_image(slug: str, catalogue: str = "", ctx: Context | None = None)
             title, url = rec["title"], rec["url"]
             rights = rec.get("rights")  # already summarised by the adapter
             ref = next((i.get("reference") or i.get("thumbnail") for i in rec["images"] if i.get("reference") or i.get("thumbnail")), None)
-        if ref and rights and "withheld" == rights["use"]:
+        if rights and "withheld" == rights["use"]:  # with or without a link to the file
             outcome = "withheld"
             return [json.dumps({"source": _c.name, "url": url, "title": title, "withheld": True, "rights": rights,
                                 "message": "This image is not shown: " + rights["why"] + ". Do not describe or reuse it."})]

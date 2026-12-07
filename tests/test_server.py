@@ -626,6 +626,45 @@ class ToolAnnotationHints(unittest.TestCase):
             self.assertEqual(a.readOnlyHint, not t.name.startswith("propose_"), t.name)
 
 
+class RightsWithheld(Base):
+    """Audit SEC-05 and SEC-06: withheld means no link to the files at all, and
+    of two grants for the same act the stricter one wins, whatever the order."""
+
+    def record(self, rights):
+        self.cat.json("GET", "cat.example.org/api/v2/descriptions/r1", {"data": {
+            "title": "Sacred song", "slug": "r1", "rights": rights,
+            "digital_objects": [{"thumbnail_url": "/uploads/r/t.jpg", "reference_url": "/uploads/r/ref.jpg"}]}})
+
+    def test_withheld_record_gives_no_image_or_iiif_link(self):
+        self.record({"labels": [{"code": "tk_s", "label": "TK Secret / Sacred"}]})
+        r = server.get_record("r1")
+        self.assertEqual(r["images"], [])
+        self.assertIn("TK Secret", r["images_withheld"])
+        self.assertNotIn("/uploads/r/", json.dumps(r))
+        m = server.get_iiif_manifest("r1")
+        self.assertTrue(m["withheld"])
+        self.assertNotIn("iiif_manifest", m)
+        img = server.get_record_image("r1")
+        self.assertIn('"withheld": true', img[0])
+
+    def test_open_record_still_gives_its_images(self):
+        self.record({"rules": [{"grants": {"render": {"restriction": "allow"}}}]})
+        r = server.get_record("r1")
+        self.assertEqual(len(r["images"]), 1)
+        self.assertEqual(server.get_iiif_manifest("r1")["iiif_manifest"], f"{HOME}/iiif/manifest/r1")
+
+    def test_stricter_grant_wins_in_any_order(self):
+        import itertools
+        grants = [{"grants": {"render": {"restriction": x}}} for x in ("allow", "conditional", "disallow")]
+        for order in itertools.permutations(grants):
+            out = catalogue.ric_rights({"rules": list(order)})
+            self.assertEqual(out["acts"]["render"]["restriction"], "disallow", order)
+            self.assertEqual(out["use"], "withheld")
+        # Across parts too: a record-level disallow is not undone by an instantiation allow.
+        for parts in (({"rules": [grants[2]]}, {"rules": [grants[0]]}), ({"rules": [grants[0]]}, {"rules": [grants[2]]})):
+            self.assertEqual(catalogue.ric_rights(*parts)["use"], "withheld")
+
+
 class HostileIds(Base):
     """Audit SEC-01: an identifier is one path segment and nothing else. A crafted
     slug ("../", "?", "#", an encoded "/", a second segment) must not reach any
