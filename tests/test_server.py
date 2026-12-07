@@ -688,6 +688,23 @@ class RightsWithheld(Base):
             self.assertEqual(catalogue.ric_rights(*parts)["use"], "withheld")
 
 
+class SmallPsisFixes(Base):
+    """Audit FUN-06: an unsupported proposal costs no allowance; a catalogue without
+    the RiC route says so instead of calling a visible record missing."""
+
+    def test_ric_route_missing_is_unsupported_not_not_found(self):
+        self.cat.json("GET", "cat.example.org/api/v2/descriptions/a-letter", {"data": {"title": "A letter", "slug": "a-letter"}})
+        r = server.ric_query("a-letter")
+        self.assertEqual(r.get("error"), "unsupported")
+        self.assertNotEqual(server.ric_query("no-such-record").get("error"), "unsupported")
+
+    def test_refund_gives_back_the_last_item(self):
+        k = "refund-test-key"
+        left = calls._budget(k, 2)
+        calls._refund(k, 1)
+        self.assertEqual(calls._budget(k, 0), left + 1)
+
+
 class HostileIds(Base):
     """Audit SEC-01: an identifier is one path segment and nothing else. A crafted
     slug ("../", "?", "#", an encoded "/", a second segment) must not reach any

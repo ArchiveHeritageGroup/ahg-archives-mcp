@@ -69,7 +69,7 @@ from starlette.responses import JSONResponse
 
 from glam_mcp import calls
 from glam_mcp import catalogue as adapters
-from glam_mcp.calls import _budget, _caller_key, _logged, _needs_key, _read_key, _unknown_catalogue
+from glam_mcp.calls import _budget, _caller_key, _refund, _logged, _needs_key, _read_key, _unknown_catalogue
 from glam_mcp.catalogue import (
     Refused,
     _api,
@@ -116,7 +116,7 @@ if AUTH_MODE == "oauth":
         raise SystemExit("GLAM_AUTH=oauth needs MCP_SECRET (a Fernet key)")
     _store = Store(os.path.join(os.environ.get("GLAM_DATA", "/data"), "oauth.db"), _secret)
     _checker = CatalogueKeyChecker(API_BASE, BACKENDS[BACKEND][1],
-                                   "AHG-GLAM-MCP/0.3 (+https://www.atom-extensions.com)",
+                                   USER_AGENT,  # one User-Agent for every request (audit CODE-04)
                                    BACKENDS[BACKEND][2])
     _provider = CatalogueKeyOAuthProvider(_store, _checker, MCP_BASE, SOURCE, PUBLIC_BASE + ("/account/api-keys" if BACKEND == "openric" else "/api/keys"))
     _auth_kwargs = {
@@ -485,7 +485,14 @@ def ric_query(slug: str, catalogue: str = "", ctx: Context | None = None) -> dic
                     "message": "This catalogue describes everything in RiC already: use get_record."}
         if _c.backend != "atom-ahg":
             return {"found": False, "error": "unsupported", "source": _c.name, "message": "This catalogue's API does not publish RiC."}
-        d = _api("GET", f"/descriptions/{seg(slug)}/ric", key)
+        try:
+            d = _api("GET", f"/descriptions/{seg(slug)}/ric", key)
+        except NotVisible:
+            # A catalogue without the RiC route (PSIS's AHG API) also answers 404: if the
+            # record itself is readable, say the route is missing, not the record (audit FUN-06).
+            _api("GET", f"/descriptions/{seg(slug)}", key)
+            return {"found": False, "error": "unsupported", "source": _c.name, "url": _url(slug),
+                    "message": "This catalogue's API does not publish RiC for its records."}
         return {"found": True, "source": _c.name, "url": d.get("url") or _url(slug), "ric": d}
     return _logged("ric_query", args, ctx, run)
 
@@ -582,10 +589,10 @@ def get_record_image(slug: str, catalogue: str = "", ctx: Context | None = None)
         outcome = "error:" + type(e).__name__
         return ["The image could not be fetched. Try again later."]
     finally:
-        log.info(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": "get_record_image", "args": {"slug": slug, "catalogue": catalogue},
-                             "caller": "own-key" if key else "public", "outcome": outcome, "bytes": out,
-                             "ms": int((time.time() - start) * 1000)}))
-        _current.reset(token)
+        try:
+            calls._log_call("get_record_image", {"slug": slug, "catalogue": catalogue}, ctx, outcome, start, bytes=out)
+        finally:
+            _current.reset(token)
 
 
 # ── Proposals ───────────────────────────────────────────────────────────────
@@ -811,12 +818,13 @@ def propose_condition(
         key = _needs_key(ctx)
         if not note.strip():
             return {"queued": False, "message": "Say what you saw in note; nothing was flagged.", "source": _c.name}
-        _budget(key, 1)
         unsupported = {"source": _c.name, "url": _url(slug), "queued": False, "error": "unsupported",
                        "message": "This catalogue does not take condition flags, so nothing was saved. Tell the archivist what you saw."}
         # Condition flags exist only on the AHG API (Heratio); PSIS and stock AtoM say so below.
+        # The allowance is spent only once it is known the catalogue may take the flag (audit FUN-06).
         if _c.backend != "atom-ahg" or not (path := _queue_path(slug)):
             return unsupported
+        _budget(key, 1)
         flag = {"note": note.strip(), "grade": grade.strip().lower(), "evidence": evidence, "sources": sources or [],
                 "damages": [{"type": d.type.strip().lower(), "severity": d.severity.strip().lower(), "location": d.location.strip().lower(),
                              "description": d.description, **({"confidence": d.confidence} if d.confidence is not None else {})} for d in damages]}
@@ -827,6 +835,7 @@ def propose_condition(
         except Refused as e:
             # An AHG API from before condition flags answers that it wants entities or fields instead.
             if "required" in str(e) and "condition" not in str(e):
+                _refund(key, 1)  # nothing was queued, so nothing is spent
                 return unsupported
             raise
         queued = out.get("conditions") or []

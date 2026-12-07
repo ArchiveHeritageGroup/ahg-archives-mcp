@@ -102,7 +102,7 @@ def _read_logs(paths: list[str], since: datetime) -> list[dict]:
                     except (ValueError, KeyError):
                         continue
                     if ts >= since:
-                        r["_day"], r["_service"] = ts.date().isoformat(), service
+                        r["_day"], r["_service"] = ts.date().isoformat(), r.get("service") or service  # logged since audit FUN-11
                         out.append(r)
         except OSError:
             continue

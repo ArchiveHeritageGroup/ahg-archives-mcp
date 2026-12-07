@@ -108,14 +108,25 @@ def _logged(tool: str, args: dict, ctx: Context | None, fn):
         outcome = "error:" + type(e).__name__
         return {"found": False, "error": "unavailable", "message": "The catalogue could not be reached. Try again later.", "source": _c.name}
     finally:
-        log.info(json.dumps({
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": tool, "args": _safe_args(args), "caller": "own-key" if (ck := _caller_key(ctx)) else "public",
-            # Tells one person's calls from another's for usage figures; reveals nothing of the key.
-            **({"key": hashlib.sha256(ck.encode()).hexdigest()[:8]} if ck else {}),
-            **({} if _c.home else {"catalogue": _c.name}),
-            "outcome": outcome, "results": count, "ms": int((time.time() - start) * 1000),
-        }))
-        _current.reset(token)
+        try:
+            _log_call(tool, args, ctx, outcome, start, results=count)
+        finally:
+            _current.reset(token)  # always, even if the log line fails (audit CODE-02)
+
+
+def _log_call(tool: str, args: dict, ctx: Context | None, outcome: str, start: float, **extra) -> None:
+    """One call-log line, the same for every tool including the image tool (audit FUN-11):
+    the service it ran on, the caller's key fingerprint, and the catalogue when not home."""
+    ck = _caller_key(ctx)
+    log.info(json.dumps({
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": tool, "args": _safe_args(args),
+        "service": "signed-in" if AUTH_MODE == "oauth" else "public",
+        "caller": "own-key" if ck else "public",
+        # Tells one person's calls from another's for usage figures; reveals nothing of the key.
+        **({"key": hashlib.sha256(ck.encode()).hexdigest()[:8]} if ck else {}),
+        **({} if _c.home else {"catalogue": _c.name}),
+        "outcome": outcome, **extra, "ms": int((time.time() - start) * 1000),
+    }))
 
 
 def _needs_key(ctx: Context | None) -> str:
@@ -155,4 +166,12 @@ def _budget(key: str, n: int = 0) -> int:
                           f"Try again in about {wait} minutes, or propose fewer at once.")
         _cap_db.executemany("INSERT INTO spent (key, ts) VALUES (?, ?)", [(k, now)] * n)
         return PROPOSAL_CAP - used - n
+
+
+def _refund(key: str, n: int = 1) -> None:
+    """Give back the n most recent items spent by this key: the catalogue turned
+    the proposal down as something it does not take, so nothing was queued."""
+    k = hashlib.sha256(key.encode()).hexdigest()
+    with _cap_lock, _cap_db:
+        _cap_db.execute("DELETE FROM spent WHERE rowid IN (SELECT rowid FROM spent WHERE key = ? ORDER BY ts DESC LIMIT ?)", (k, n))
 
