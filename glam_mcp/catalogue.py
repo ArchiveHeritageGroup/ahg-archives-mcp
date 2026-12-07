@@ -536,7 +536,7 @@ def _fetch_image(ref: str) -> tuple[bytes, str]:
     host must also still be a public address. ponytail: the address is resolved
     twice (check, then fetch); pin the address if demo catalogues go beyond staff."""
     u, home = httpx.URL(ref), httpx.URL(_c.public_base)
-    if u.host != home.host or u.port != home.port or u.userinfo:
+    if u.scheme != home.scheme or u.host != home.host or u.port != home.port or u.userinfo:
         raise ImageRefused("off_site", "The image is not on the catalogue's own site, so it is not fetched.")
     if _c.demo and (why := _not_public(ref)):
         raise ImageRefused("off_site", why)

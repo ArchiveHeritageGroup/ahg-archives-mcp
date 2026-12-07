@@ -96,7 +96,8 @@ def not_public(url: str) -> str | None:
     """Why this address may not be added, or None. Only http(s) to public
     addresses: the service must not be turned on our own network."""
     u = urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname:
+    # https only, so keys and records cannot be read or changed on the way (audit SEC-20).
+    if u.scheme != "https" or not u.hostname:
         return "Give the catalogue's full web address, starting https://"
     try:
         addrs = {ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(u.hostname, u.port or 443)}

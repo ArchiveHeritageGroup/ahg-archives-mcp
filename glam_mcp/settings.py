@@ -110,6 +110,10 @@ def _other_catalogues() -> dict[str, Catalogue]:
     out: dict[str, Catalogue] = {}
     for c in json.loads(os.environ.get("GLAM_OTHER_CATALOGUES") or "[]"):
         base = c["url"].rstrip("/")
+        # https only (audit SEC-20); GLAM_ALLOW_HTTP=1 is for a test catalogue on this machine.
+        if not base.startswith("https://") and os.environ.get("GLAM_ALLOW_HTTP") != "1":
+            log.warning(json.dumps({"catalogue": c.get("name"), "skipped": "not an https address"}))
+            continue
         try:
             backend = c.get("backend") or _detect_backend(base, c.get("key", ""))
         except SystemExit as e:
