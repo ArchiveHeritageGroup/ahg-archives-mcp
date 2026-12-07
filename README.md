@@ -127,7 +127,8 @@ A required setting that is missing stops the server at start with its name, rath
 | `GLAM_CALL_LOG` | No | Optional JSON-lines log of tool calls: tool, catalogue, outcome, and for free text (search words, names, proposed text) only its length and a short hash. Readable by the service's user only, one file a day. |
 | `GLAM_LOG_DAYS` | No | Days of call logs kept before deletion (default 90). |
 | `GLAM_PROPOSAL_CAP` | No | Proposal items one signed-in person may queue per hour (default 200). |
-| `GLAM_OTHER_CATALOGUES` | No | Further catalogues to read, as JSON (see Several catalogues). |
+| `GLAM_OTHER_CATALOGUES` | No | Further catalogues to read, as JSON (see Several catalogues). Each must be an `https://` address. |
+| `GLAM_ALLOW_HTTP` | No | `1` lets a further catalogue use plain `http://`, for a test catalogue on the same machine only. |
 | `GLAM_DEMO_DAYS` | No | Days a demo catalogue added at `/catalogues` lasts (default 7). |
 | `GLAM_USAGE_LOGS` | No | Signed-in service only: comma-separated call logs for the staff usage page at `/usage` (default: its own log). Add the public service's log to see both. |
 
@@ -197,6 +198,7 @@ The signed-in service serves a staff page at `/usage`: calls per day, per tool, 
 
 ## Versions
 
+- **v0.10.0** (7 Dec 2026): security release after an independent source audit. Every record, authority and relation id must be one plain path segment, and no request may leave the catalogue's API, checked on the requests actually sent. A record whose rights withhold its files gives no image or IIIF link, and of two rights for the same act the stricter one wins in any order. Requests keep no cookies between callers and take no proxy settings from the environment. Catalogue key checks run off the event loop and a refused key is remembered for a minute. The public service gets no signing secret, no sign-in store and its own log folder (hosted clients: the secret moves to `secret.env`). Sign-in codes are stored as hashes only. The instructions tell the assistant that catalogue content is data, not instructions; tools are open-world. Further and demo catalogues must be `https://`. Condition proposals the catalogue does not take cost no allowance; a catalogue without RiC says so instead of "not found"; the image tool's calls are logged like the others. 103 unit tests.
 - **v0.9.4** (22 Nov 2026): `/healthz` retries one failed catalogue read and logs the status or error type, so a single dropped read no longer raises an alert. A refused key is not retried.
 - **v0.9.3** (9 Nov 2026): two Heratio tools. `propose_condition` flags damage or deterioration seen on a record's image (grade, damages, a note on what was seen) for a conservator to confirm or dismiss; it needs Heratio v1.164.60, and PSIS says it takes no condition flags. `ric_query` reads a record in Records in Contexts (RiC-O 1.1 JSON-LD) with only the parent and parts the caller may see; it needs Heratio v1.164.61 and refuses records with redacted fields. `list_my_proposals` also reports condition flags as confirmed or dismissed. 86 unit tests.
 - **v0.9.2** (27 Oct 2026): every tool declares the four MCP tool annotations, so a client can tell reads from writes: the eleven read tools are read-only and idempotent; the five propose tools are not read-only, never destructive (a proposal only joins the review queue) and not idempotent. None is open-world. 79 unit tests.

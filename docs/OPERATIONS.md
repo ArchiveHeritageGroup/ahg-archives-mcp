@@ -9,8 +9,11 @@ Running the AHG Archives MCP server: what it keeps, how to update it, back it up
 | `data/oauth.db` | Sign-ins: token hashes, catalogue keys encrypted with `MCP_SECRET` | Yes |
 | `data/proposal-cap.db` | The hourly proposal limit | Yes (losing it only resets an hour) |
 | `data/demo-catalogues.json` | Demo catalogues (lapse after 7 days) | Yes |
-| `logs/` | Call logs, kept `GLAM_LOG_DAYS` | No: they expire |
-| `.env` | `CATALOGUE_API_KEY`, `MCP_SECRET` | In the password vault, never with the backups |
+| `logs/` (signed-in) and `logs/public/` (public service) | Call logs, kept `GLAM_LOG_DAYS` | No: they expire |
+| `.env` | `CATALOGUE_API_KEY`; on this server also `MCP_SECRET` | In the password vault, never with the backups |
+| `secret.env` (hosted clients) | `MCP_SECRET`, read by the signed-in service only | In the password vault, never with the backups |
+
+The public service sees none of `data/` except a read-only copy of `demo-catalogues.json`, and writes only `logs/public/`.
 
 The service holds no copy of any catalogue's records.
 
