@@ -29,11 +29,13 @@ caller's key. Each one lapses after GLAM_DEMO_DAYS (7). Kept in
 stored as given (file mode 600); give only a key of a user with no groups.
 """
 
+import functools
 import html
 import json
 import os
 import time
 
+import anyio.to_thread
 import httpx
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
@@ -87,8 +89,10 @@ Each one lapses after {DEMO_DAYS} days. For administrators and editors of {html.
         form = await request.form()
         staff = str(form.get("staff_key", "")).strip()
         try:
-            r = httpx.get(trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 1},
-                          headers={key_header: staff, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20)
+            # Blocking calls run off the event loop (audit SEC-14).
+            r = await anyio.to_thread.run_sync(functools.partial(
+                httpx.get, trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 1},
+                headers={key_header: staff, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20))
         except httpx.HTTPError:
             return _page("Demo catalogues", _list("The catalogue could not be reached. Try again later.", True), 503)
         if not staff or r.status_code != 200:
@@ -110,10 +114,10 @@ Each one lapses after {DEMO_DAYS} days. For administrators and editors of {html.
         if why := keycheck.not_public(url):
             return _page("Demo catalogues", _list(why, True), 400)
         try:
-            backend = detect(url, key)
+            backend = await anyio.to_thread.run_sync(detect, url, key)
         except SystemExit:
             return _page("Demo catalogues", _list(f"{url} answers neither the AHG API nor AtoM's REST API. Check the address, and that the API is switched on.", True), 400)
-        if why := keycheck.check(url, key, backend):
+        if why := await anyio.to_thread.run_sync(keycheck.check, url, key, backend):
             return _page("Demo catalogues", _list(why, True), 400)
         rows = [x for x in rows if x["name"] != name] + [{"name": name, "url": url, "key": key, "backend": backend, "added": time.time()}]
         _save(rows)

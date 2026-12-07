@@ -62,6 +62,7 @@ REFRESH_TTL = 30 * 86400
 CODE_TTL = 300
 PENDING_TTL = 600
 KEY_CHECK_TTL = 300
+REFUSED_KEY_TTL = 60  # a key the catalogue refused (401/403) is not asked about again for a minute
 DIRECT_KEY_CLIENT = "catalogue-key"  # client_id for bearers that are catalogue keys
 
 
@@ -110,22 +111,45 @@ class CatalogueKeyChecker:
     def __init__(self, api_base: str, key_header: str, user_agent: str, probe_path: str):
         self.api_base, self.key_header, self.user_agent, self.probe = api_base, key_header, user_agent, probe_path
         self.cache: dict[str, float] = {}
+        # Keys the catalogue refused outright, so a stream of made-up bearer tokens
+        # costs one catalogue call each per minute, not one per request (audit SEC-14).
+        self.refused: dict[str, float] = {}
+        self._limiter = None
 
     def valid(self, key: str) -> bool:
+        """Blocking: for threads and tests. Async code uses avalid()."""
         if not key or len(key) > 200:
             return False
         h = _h(key)
-        if self.cache.get(h, 0) > time.time():
+        now = time.time()
+        if self.cache.get(h, 0) > now:
             return True
+        if self.refused.get(h, 0) > now:
+            return False
         try:
             r = httpx.get(trust_env=False, url=self.api_base + self.probe, timeout=10,
                           headers={self.key_header: key, "Accept": "application/json", "User-Agent": self.user_agent})
             ok = r.status_code == 200
+            definite_no = r.status_code in (401, 403)
         except Exception:
-            ok = False
+            ok, definite_no = False, False  # the catalogue did not answer: say no, remember nothing
         if ok:
-            self.cache[h] = time.time() + KEY_CHECK_TTL
+            self.cache[h] = now + KEY_CHECK_TTL
+        elif definite_no:
+            if len(self.refused) > 10000:
+                self.refused = {k: t for k, t in self.refused.items() if t > now}
+            self.refused[h] = now + REFUSED_KEY_TTL
         return ok
+
+    async def avalid(self, key: str) -> bool:
+        """valid() off the event loop, at most a few at a time: the check is a
+        blocking request of up to 10 s, and the server's other callers (and its
+        health check) must not wait behind it (audit SEC-14)."""
+        import anyio
+        import anyio.to_thread
+        if self._limiter is None:
+            self._limiter = anyio.CapacityLimiter(4)
+        return await anyio.to_thread.run_sync(self.valid, key, limiter=self._limiter)
 
 
 class CatalogueKeyOAuthProvider:
@@ -194,7 +218,7 @@ Create and update scopes. You can revoke it there at any time, which disconnects
         rows = self.store.q("SELECT client_id, params FROM pending WHERE id = ? AND expires >= ?", (req, time.time()))
         if not rows:
             return HTMLResponse("<p>This sign-in link has expired. Start the connection again from your assistant.</p>", status_code=400)
-        if not self.checker.valid(key):
+        if not await self.checker.avalid(key):
             return self._page(req, str(AuthorizationParams.model_validate_json(rows[0][1]).redirect_uri),
                               "That key was not accepted by the catalogue. Check it, or create a new one.")
         self.store.q("DELETE FROM pending WHERE id = ?", (req,))  # single use
@@ -254,7 +278,7 @@ Create and update scopes. You can revoke it there at any time, which disconnects
         enc_key, pair = rows[0]
         key = self.store.dec(enc_key)
         self.store.q("DELETE FROM tokens WHERE hash IN (?, ?)", (_h(refresh_token.token), pair))  # rotate
-        if not key or not self.checker.valid(key):  # key revoked at the catalogue: disconnect
+        if not key or not await self.checker.avalid(key):  # key revoked at the catalogue: disconnect
             from mcp.server.auth.provider import TokenError
             raise TokenError("invalid_grant", "the catalogue key behind this connection is no longer valid")
         return self._issue(client.client_id, scopes or refresh_token.scopes, refresh_token.resource, refresh_token.subject, enc_key)
@@ -266,7 +290,7 @@ Create and update scopes. You can revoke it there at any time, which disconnects
                 return None
             return AccessToken.model_validate_json(rows[0][0]).model_copy(update={"token": token})
         # Not one of ours: a desktop client sending its catalogue key directly.
-        if self.checker.valid(token):
+        if await self.checker.avalid(token):
             return AccessToken(token=token, client_id=DIRECT_KEY_CLIENT, scopes=[], subject="key:" + _h(token)[:12])
         return None
 

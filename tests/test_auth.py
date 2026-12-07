@@ -26,6 +26,48 @@ class Checker:
     def valid(self, key):
         return key in self.good
 
+    async def avalid(self, key):
+        return self.valid(key)
+
+
+
+class RefusedKeysAreRemembered(unittest.TestCase):
+    """Audit SEC-14: a key the catalogue refused (401/403) is not asked about
+    again for a minute; a catalogue that did not answer is asked again."""
+
+    def test_refusal_cached_errors_not(self):
+        import httpx as _httpx
+        from glam_mcp import auth as _auth
+        calls = []
+        answers = iter([401, 503, 503])
+
+        def fake_get(**kw):
+            calls.append(1)
+            return _httpx.Response(next(answers))
+        real = _auth.httpx.get
+        _auth.httpx.get = fake_get
+        try:
+            ch = _auth.CatalogueKeyChecker("https://cat.example.org/api/v2", "X-API-Key", "t", "/descriptions")
+            self.assertFalse(ch.valid("made-up"))
+            self.assertFalse(ch.valid("made-up"))   # remembered: no second call
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(ch.valid("other"))     # 503: not remembered
+            self.assertFalse(ch.valid("other"))
+            self.assertEqual(len(calls), 3)
+        finally:
+            _auth.httpx.get = real
+
+    def test_avalid_runs_off_the_event_loop(self):
+        import asyncio, threading
+        from glam_mcp import auth as _auth
+        seen = []
+
+        class T(_auth.CatalogueKeyChecker):
+            def valid(self, key):
+                seen.append(threading.current_thread() is threading.main_thread())
+                return True
+        self.assertTrue(asyncio.run(T("https://x/api", "h", "t", "/p").avalid("k")))
+        self.assertEqual(seen, [False])
 
 def run(c):
     return asyncio.run(c)

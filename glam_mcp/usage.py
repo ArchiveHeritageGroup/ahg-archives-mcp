@@ -28,12 +28,14 @@ that one request and not kept. ponytail: no session, so the key is entered on
 each visit; add one if the page is used daily.
 """
 
+import functools
 import glob
 import html
 import json
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
+import anyio.to_thread
 import httpx
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
@@ -116,8 +118,10 @@ def make_usage_route(api_base: str, key_header: str, user_agent: str, source: st
             return _page("Usage", _form(source, "Enter a key."), 400)
         # The catalogue decides: listing everyone's proposals needs an administrator or editor.
         try:
-            r = httpx.get(trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 200},
-                          headers={key_header: key, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20)
+            # Blocking calls run off the event loop (audit SEC-14).
+            r = await anyio.to_thread.run_sync(functools.partial(
+                httpx.get, trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 200},
+                headers={key_header: key, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20))
         except httpx.HTTPError:
             return _page("Usage", _form(source, "The catalogue could not be reached. Try again later."), 503)
         if r.status_code != 200:
@@ -125,7 +129,7 @@ def make_usage_route(api_base: str, key_header: str, user_agent: str, source: st
         proposals = (r.json().get("data") or {}).get("results", [])
 
         since = datetime.now(timezone.utc) - timedelta(days=days)
-        calls = _read_logs(log_paths, since)
+        calls = await anyio.to_thread.run_sync(_read_logs, log_paths, since)
         per_day, per_tool, per_service, per_outcome, per_key = Counter(), Counter(), Counter(), Counter(), Counter()
         last_use: dict[str, str] = {}
         for c in calls:
