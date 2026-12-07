@@ -975,7 +975,9 @@ def propose_translation(
 
 
 HEALTH_OK_FOR = 60.0  # seconds a good catalogue read stands for /healthz
-_health_ok_at = 0.0
+# "Never": not 0.0, which a machine up for less than HEALTH_OK_FOR seconds reads as a
+# recent good read (time.monotonic() counts from boot), so /healthz skipped its read.
+_health_ok_at = float("-inf")
 
 
 def _health_read() -> str:
@@ -1007,7 +1009,7 @@ async def healthz(request: Request) -> JSONResponse:
         state = "ok"
     else:
         state = await anyio.to_thread.run_sync(_health_read)
-        _health_ok_at = time.monotonic() if state == "ok" else 0.0
+        _health_ok_at = time.monotonic() if state == "ok" else float("-inf")
     return JSONResponse({"status": state, "backend": _c.backend, "auth": AUTH_MODE, "source": _c.name, "api": state == "ok"},
                         status_code=200 if state == "ok" else 503)
 

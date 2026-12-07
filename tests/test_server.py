@@ -450,7 +450,7 @@ class Health(Base):
         if response is not None:
             self.cat.routes[("GET", "cat.example.org/api/v2/descriptions")] = response
         import asyncio
-        server._health_ok_at = 0.0  # each check here is a fresh read
+        server._health_ok_at = float("-inf")  # each check here is a fresh read
         r = asyncio.run(server.healthz(None))
         return r.status_code, json.loads(r.body)["status"]
 
@@ -467,7 +467,18 @@ class Health(Base):
         server._health_ok_at -= server.HEALTH_OK_FOR  # the good read has expired
         r = asyncio.run(server.healthz(None))
         self.assertEqual(json.loads(r.body)["status"], "not_working")
-        self.assertEqual(server._health_ok_at, 0.0)  # a failure is never kept
+        self.assertEqual(server._health_ok_at, float("-inf"))  # a failure is never kept
+
+    def test_fresh_machine_still_reads(self):
+        """On a machine up for under HEALTH_OK_FOR seconds, "never read" must not
+        count as a recent good read (the cause of the CI-only failures)."""
+        import asyncio, unittest.mock
+        down = lambda request: (_ for _ in ()).throw(httpx.ConnectError("no route"))
+        catalogue._client = httpx.Client(transport=httpx.MockTransport(down))
+        server._health_ok_at = float("-inf")
+        with unittest.mock.patch.object(server.time, "monotonic", return_value=5.0):
+            r = asyncio.run(server.healthz(None))
+        self.assertEqual(r.status_code, 503)
 
     def test_states(self):
         self.assertEqual(self._health(httpx.Response(200, json={"data": {"results": []}})), (200, "ok"))
