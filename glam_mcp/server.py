@@ -79,6 +79,7 @@ from glam_mcp.catalogue import (
     _read_base,
     _url,
     _visitor_sees,
+    seg,
     ImageRefused,
     NotVisible,
 )
@@ -271,7 +272,7 @@ def get_children(slug: str, limit: int = 25, skip: int = 0, catalogue: str = "",
 
     def run():
         if _c.backend == "atom-ahg":
-            parent = _api("GET", f"/descriptions/{slug}", key)
+            parent = _api("GET", f"/descriptions/{seg(slug)}", key)
             data = _api("GET", "/descriptions", key, params={"parent": parent["id"], "limit": _limit(limit), "skip": max(0, int(skip))})
             kids = [_hit(c["slug"], c.get("title"), c.get("level_of_description")) for c in data.get("results", []) if c.get("slug")]
             return {"source": _c.name, "parent": {"title": parent.get("title"), "url": _url(slug)}, "total": data.get("total", 0), "results": kids}
@@ -315,7 +316,7 @@ def work_through_series(slug: str, limit: int = 10, skip: int = 0, ctx: Context 
             return {"source": _c.name, "parent": kids["parent"], "total_children": total,
                     "batch": [{**k, "my_proposals": {}} for k in kids["results"]], "batch_proposals_by_status": {},
                     "proposals_left_this_hour": _budget(key) if key else 0, "next_skip": s + n if s + n < total else None}
-        parent = _api("GET", f"/descriptions/{slug}", key)
+        parent = _api("GET", f"/descriptions/{seg(slug)}", key)
         data = _api("GET", "/descriptions", key, params={"parent": parent["id"], "limit": n, "skip": s})
         kids = [c for c in data.get("results", []) if c.get("slug")]
         mine: dict[str, dict] = defaultdict(lambda: defaultdict(int))
@@ -350,7 +351,7 @@ def get_authority(slug: str, catalogue: str = "", ctx: Context | None = None) ->
             return adapters.ric_agent(slug, key)
         if _c.backend != "atom-ahg":
             return {"found": False, "error": "unsupported", "message": "This catalogue's API does not publish authority records.", "source": _c.name}
-        a = _api("GET", f"/authorities/{slug}", key)
+        a = _api("GET", f"/authorities/{seg(slug)}", key)
         return {
             "found": True, "source": _c.name, "url": _url(slug), "name": a.get("authorized_form_of_name"),
             "entity_type": a.get("entity_type"), "dates_of_existence": a.get("dates_of_existence"),
@@ -436,12 +437,12 @@ def get_record_text(slug: str, offset: int = 0, limit: int = 20000, catalogue: s
             return _ric_text(slug, key, max(0, int(offset)), max(1, min(int(limit), 50000)))
         if _c.backend != "atom-ahg":
             return {"found": False, "error": "unsupported", "message": "This catalogue's API does not publish file text.", "source": _c.name}
-        d = _api("GET", f"/descriptions/{slug}/text", key, params={"start": max(0, int(offset)), "chars": max(1, min(int(limit), 50000))})
+        d = _api("GET", f"/descriptions/{seg(slug)}/text", key, params={"start": max(0, int(offset)), "chars": max(1, min(int(limit), 50000))})
         texts = d.get("texts", [])
         if not texts:
             return {"found": True, "source": _c.name, "url": _url(slug), "results": [],
                     "message": d.get("note") or "No text is held for this record's files. For an image, use get_record_image."}
-        raw = _api("GET", f"/descriptions/{slug}", key).get("rights")
+        raw = _api("GET", f"/descriptions/{seg(slug)}", key).get("rights")
         if raw is None:  # an AHG API from before rights were published
             return {"found": True, "source": _c.name, "url": _url(slug), "results": texts}
         rights = adapters.ric_rights(raw)
@@ -474,7 +475,7 @@ def ric_query(slug: str, catalogue: str = "", ctx: Context | None = None) -> dic
                     "message": "This catalogue describes everything in RiC already: use get_record."}
         if _c.backend != "atom-ahg":
             return {"found": False, "error": "unsupported", "source": _c.name, "message": "This catalogue's API does not publish RiC."}
-        d = _api("GET", f"/descriptions/{slug}/ric", key)
+        d = _api("GET", f"/descriptions/{seg(slug)}/ric", key)
         return {"found": True, "source": _c.name, "url": d.get("url") or _url(slug), "ric": d}
     return _logged("ric_query", args, ctx, run)
 
@@ -583,9 +584,9 @@ def _queue_path(slug: str) -> str | None:
     """Where this catalogue takes proposals for a record, or None when it keeps
     no review queue (stock AtoM, the OpenRiC reference service)."""
     if _c.backend == "atom-ahg":
-        return f"/descriptions/{slug}/proposals"
+        return f"/descriptions/{seg(slug)}/proposals"
     if _c.backend == "openric" and adapters.ric_workspace(slug):
-        return f"/records/{slug}/proposals"
+        return f"/records/{seg(slug)}/proposals"
     return None
 
 

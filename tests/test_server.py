@@ -626,6 +626,42 @@ class ToolAnnotationHints(unittest.TestCase):
             self.assertEqual(a.readOnlyHint, not t.name.startswith("propose_"), t.name)
 
 
+class HostileIds(Base):
+    """Audit SEC-01: an identifier is one path segment and nothing else. A crafted
+    slug ("../", "?", "#", an encoded "/", a second segment) must not reach any
+    other API route: no request at all is sent for it, and the answer is the
+    same as for a record that does not exist. Checked on the requests actually
+    sent, not on the source text."""
+
+    HOSTILE = ["../../some-other-endpoint?", "../proposals?mine=0&", "x/../../y#", "a%2F..%2Fb",
+               "foo/proposals", "x?full=true", "..", "", " x", "x\\y", "x\ny", "a" * 300]
+
+    def test_read_tools_send_nothing_for_a_hostile_id(self):
+        for slug in self.HOSTILE:
+            self.cat.seen.clear()
+            for tool in (server.get_record, server.get_children, server.get_authority, server.get_iiif_manifest,
+                         server.get_record_text, server.ric_query):
+                r = tool(slug)
+                self.assertFalse(r.get("found", True), f"{tool.__name__}({slug!r})")
+            self.assertEqual(self.cat.seen, [], f"requests sent for {slug!r}: {[str(q.url) for q in self.cat.seen]}")
+
+    def test_queue_and_api_refuse_a_hostile_id(self):
+        for slug in self.HOSTILE:
+            with self.assertRaises(catalogue.NotVisible, msg=slug):
+                catalogue._api("POST", server._queue_path(slug) or "/x", "k", json={})
+        self.assertEqual(self.cat.seen, [])
+
+    def test_api_refuses_a_path_that_leaves_the_api(self):
+        for path in ("/../x", "/descriptions/a/../../b", "//evil.example/x", "/x?y=1", "/x#y", "/a%2Fb", "x"):
+            with self.assertRaises(catalogue.NotVisible, msg=path):
+                catalogue._api("GET", path)
+        self.assertEqual(self.cat.seen, [])
+
+    def test_normal_ids_still_pass(self):
+        for slug in ("a-letter", "914106", "3f2a9c1e-0b7d-4c1a-9e2f-1a2b3c4d5e6f", "Mixed_Case-1"):
+            self.assertEqual(catalogue.seg(slug), slug)
+
+
 class NoWritePath(unittest.TestCase):
     """Nothing the assistant does can change a record: the only calls the code
     sends that are not reads are a search and the review-queue call. Read from
@@ -636,7 +672,7 @@ class NoWritePath(unittest.TestCase):
         # Proposals are posted to path = _queue_path(slug), which may only name a review queue.
         import inspect
         queues = re.findall(r'return f"([^"]+)"', inspect.getsource(server._queue_path))
-        self.assertEqual(queues, ["/descriptions/{slug}/proposals", "/records/{slug}/proposals"])
+        self.assertEqual(queues, ["/descriptions/{seg(slug)}/proposals", "/records/{seg(slug)}/proposals"])
         allowed = {("POST", "/search"), ("POST", "path")}
         found = set()
         src_dir = os.path.join(os.path.dirname(__file__), "..", "glam_mcp")

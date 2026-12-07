@@ -70,7 +70,35 @@ def _off_network(r: httpx.Response) -> bool:
 OFF_NETWORK = "This catalogue's address now leads to a non-public address, so it is not read."
 
 
+# One record, authority or relation identifier as exactly one URL path segment:
+# letters, digits, hyphen and underscore (AtoM and Heratio slugs, numeric ids,
+# UUIDs). Anything else ("../", "?", "#", "%2F", a second "/") could steer a
+# request to another API route with the caller's key, so it is refused as
+# "not visible", the same answer as a record that does not exist (audit SEC-01).
+_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,254}")
+
+
+def seg(value: Any) -> str:
+    v = str(value)
+    if not _SEGMENT.fullmatch(v):
+        raise NotVisible()
+    return v
+
+
+def _inside_api(path: str) -> bool:
+    """The final address is still under this catalogue's API and carries no
+    query or fragment of its own (parameters go in params=)."""
+    if not path.startswith("/") or any(t in path for t in ("..", "//", "?", "#", "%", "\\")):
+        return False
+    base = httpx.URL(_c.api_base)
+    url = httpx.URL(_c.api_base + path)
+    return (url.scheme, url.host, url.port) == (base.scheme, base.host, base.port) \
+        and url.path.startswith(base.path.rstrip("/") + "/")
+
+
 def _api(method: str, path: str, key: str | None = None, **kw) -> Any:
+    if not _inside_api(path):
+        raise NotVisible()
     k = key or _c.key
     r = _client.request(method, _c.api_base + path, headers={_c.key_header: k} if k else {}, **kw)
     if _off_network(r):
@@ -126,7 +154,7 @@ def _file_url(path: str | None) -> str | None:
 
 
 def _read_ahg(slug: str, key: str | None) -> dict:
-    d = _api("GET", f"/descriptions/{slug}", key, params={"full": "true"})
+    d = _api("GET", f"/descriptions/{seg(slug)}", key, params={"full": "true"})
     return {
         "found": True, "source": _c.name, "url": _url(slug), "slug": slug,
         "title": d.get("title"), "reference_code": d.get("identifier"), "level": d.get("level_of_description"),
@@ -373,14 +401,14 @@ def _ric_dates(d: dict) -> list[dict]:
 
 
 def _read_openric(slug: str, key: str | None, d: dict | None = None) -> dict:
-    d = d if d is not None else _api("GET", f"/records/{slug}", key)
+    d = d if d is not None else _api("GET", f"/records/{seg(slug)}", key)
     rid = slug if str(slug).isdigit() else None
     names, places = _ric_labels(d.get("rico:hasCreator")), []
     if rid:  # related agents and places are read by numeric id only
-        rel = _api("GET", f"/relations-for/{rid}", key)
+        rel = _api("GET", f"/relations-for/{seg(rid)}", key)
         names = sorted(set(names) | {r["target_name"] for r in (rel.get("outgoing") or []) + (rel.get("incoming") or [])
                                      if r.get("target_type") == "Agent" and r.get("target_name")})
-        ents = _api("GET", f"/records/{rid}/entities", key, params={"types": "places"})
+        ents = _api("GET", f"/records/{seg(rid)}/entities", key, params={"types": "places"})
         places = _ric_labels(ents.get("places") if isinstance(ents, dict) else None)
     holder = d.get("rico:hasOrHadHolder")
     return {
@@ -397,7 +425,7 @@ def _read_openric(slug: str, key: str | None, d: dict | None = None) -> dict:
 
 def ric_children(slug: str, key: str | None) -> tuple[dict, list[dict]]:
     """The record and the records directly below it, from OpenRiC's hierarchy walk."""
-    d = _api("GET", f"/records/{slug}", key)
+    d = _api("GET", f"/records/{seg(slug)}", key)
     rec = _read_openric(slug, key, d)
     if not str(slug).isdigit():
         # Workspace: children are in the record itself (rico:includesOrIncluded).
@@ -406,7 +434,7 @@ def ric_children(slug: str, key: str | None) -> tuple[dict, list[dict]]:
         return rec, [{"slug": _ric_ref(c.get("@id")), "title": _ric_label(c.get("rico:name") or c.get("rico:title")),
                       "level": str(c.get("@type", "")).rsplit(":", 1)[-1], "url": c.get("@id")}
                      for c in items if isinstance(c, dict) and c.get("@id")]
-    tree = _api("GET", f"/hierarchy/{slug}", key, params={"include": "children"})
+    tree = _api("GET", f"/hierarchy/{seg(slug)}", key, params={"include": "children"})
     kids = []
     for c in (tree.get("children") or []) if isinstance(tree, dict) else []:
         cid = c.get("id") or c.get("entity_id")
@@ -467,11 +495,11 @@ def ric_rights(*parts: dict | None) -> dict:
 def ric_files(slug: str, key: str | None) -> dict:
     """A Workspace record's files and published text, per instantiation (v0.0.49):
     only what a visitor may have, never masters; 404 when the record is not public."""
-    return _api("GET", f"/records/{slug}/files", key)
+    return _api("GET", f"/records/{seg(slug)}/files", key)
 
 
 def ric_agent(slug: str, key: str | None) -> dict:
-    a = _api("GET", f"/agents/{slug}", key)
+    a = _api("GET", f"/agents/{seg(slug)}", key)
     return {
         "found": True, "source": _c.name, "url": a.get("@id"), "name": _ric_label(a.get("rico:name")),
         "entity_type": str(a.get("@type", "")).rsplit(":", 1)[-1], "dates_of_existence": _ric_label(a.get("rico:hasOrHadDateOfExistence")),
@@ -529,7 +557,7 @@ CSV_COLUMNS = {"person": "nameAccessPoints", "organisation": "nameAccessPoints",
 def _import_csv(slug: str, rec: dict, items: list, key: str | None) -> dict:
     """Stock AtoM: the proposals as a one-row CSV for Import > CSV, matched on the
     record's identifier, title and repository (how AtoM finds it)."""
-    identifier = (_api("GET", f"/informationobjects/tree/{slug}", key).get("identifier") or "").strip()
+    identifier = (_api("GET", f"/informationobjects/tree/{seg(slug)}", key).get("identifier") or "").strip()
     dates = [p.value for p in items if p.kind == "date"]
     values: dict[str, list[str]] = defaultdict(list)
     for p in items:
