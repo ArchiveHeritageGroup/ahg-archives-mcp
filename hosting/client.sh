@@ -48,7 +48,8 @@ add)
   docker run --rm --network host "$IMAGE" python -m glam_mcp.keycheck "$URL" "$KEY" || die "Not added."
   SIGNED=$(next_port); PUBLIC=$((SIGNED + 1))
   SECRET=$(docker run --rm "$IMAGE" python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
-  mkdir -p "$D/logs" "$D/data"
+  mkdir -p "$D/logs/public" "$D/data"
+  [ -e "$D/data/demo-catalogues.json" ] || (umask 077; echo "[]" > "$D/data/demo-catalogues.json")
   (umask 077; cat > "$D/.env" <<ENV
 CLIENT=$2
 HOST=$HOST
@@ -59,9 +60,10 @@ RUN_AS=$(id -u):$(id -g)
 CATALOGUE_URL=$URL
 CATALOGUE_NAME="$NAME"
 CATALOGUE_API_KEY=$KEY
-MCP_SECRET=$SECRET
 ENV
   )
+  # The signing secret is for the signed-in service only (audit SEC-07).
+  (umask 077; echo "MCP_SECRET=$SECRET" > "$D/secret.env")
   cp hosting/client-compose.yml "$D/docker-compose.yml"
   docker compose --project-directory "$D" up -d
   for i in $(seq 30); do healthy "$SIGNED" && healthy "$PUBLIC" && break; sleep 2; done

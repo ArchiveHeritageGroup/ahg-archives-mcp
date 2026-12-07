@@ -1,34 +1,44 @@
 # One hosted client: a signed-in and a public service for that client's catalogue.
 # Filled in from clients/<client>/.env by hosting/client.sh; do not edit per client.
+#
+# The public service is the internet-facing one with no sign-in, so it gets only what
+# it needs (audit SEC-07): no signing secret (that is in secret.env, read by the
+# signed-in service only), no sign-in store, a read-only copy of the demo catalogue
+# list, and its own log folder. The signed-in service reads that log for /usage.
 name: glam-mcp-${CLIENT}
 x-common: &common
   image: ${GLAM_IMAGE}
   restart: unless-stopped
   user: "${RUN_AS}"
   env_file: .env
-  volumes:
-    - ./logs:/logs
-    - ./data:/data
 
 services:
   public:
     <<: *common
     ports:
       - "127.0.0.1:${PUBLIC_PORT}:8000"
+    volumes:
+      - ./logs/public:/logs
+      - ./data/demo-catalogues.json:/demo/demo-catalogues.json:ro
     environment:
       GLAM_AUTH: "off"
       GLAM_HTTP_PATH: /public/mcp
+      GLAM_DATA: /demo
       GLAM_CALL_LOG: /logs/calls-public.jsonl
       MCP_SIGNED_IN_URL: https://${HOST}/mcp
 
   signed-in:
     <<: *common
+    env_file: [.env, secret.env]
     ports:
       - "127.0.0.1:${SIGNED_PORT}:8000"
+    volumes:
+      - ./logs:/logs
+      - ./data:/data
     environment:
       GLAM_AUTH: oauth
       MCP_PUBLIC_URL: https://${HOST}
       GLAM_HTTP_PATH: /mcp
       GLAM_DATA: /data
       GLAM_CALL_LOG: /logs/calls.jsonl
-      GLAM_USAGE_LOGS: /logs/calls.jsonl,/logs/calls-public.jsonl
+      GLAM_USAGE_LOGS: /logs/calls.jsonl,/logs/public/calls-public.jsonl

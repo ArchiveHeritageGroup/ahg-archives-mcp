@@ -13,9 +13,6 @@ x-common: &common
   image: ahg/glam-mcp:phase2
   restart: unless-stopped
   user: "1000:1000"   # the host account that owns ./logs and ./data
-  volumes:
-    - ./logs:/logs
-    - ./data:/data
 
 x-catalogue: &catalogue
   GLAM_BACKEND: auto                              # auto (asks the catalogue), atom-ahg or atom-base
@@ -33,19 +30,27 @@ services:
       GLAM_AUTH: "off"
       GLAM_HTTP_PATH: /public/mcp
       GLAM_CALL_LOG: /logs/calls-public.jsonl
-      GLAM_DATA: /data
+      GLAM_DATA: /demo
       MCP_SIGNED_IN_URL: https://mcp.example.org/mcp
+    # Only what the public service needs (audit SEC-07): its own log folder and a
+    # read-only demo catalogue list; no sign-in store, no signing secret.
+    volumes:
+      - ./logs/public:/logs
+      - ./data/demo-catalogues.json:/demo/demo-catalogues.json:ro
 
   mcp:
     <<: *common
     ports:
       - "127.0.0.1:8031:8000"
+    volumes:
+      - ./logs:/logs
+      - ./data:/data
     environment:
       <<: *catalogue
       GLAM_AUTH: oauth
       GLAM_HTTP_PATH: /mcp
       GLAM_CALL_LOG: /logs/calls.jsonl
-      GLAM_USAGE_LOGS: /logs/calls.jsonl,/logs/calls-public.jsonl   # staff page /usage
+      GLAM_USAGE_LOGS: /logs/calls.jsonl,/logs/public/calls-public.jsonl   # staff page /usage
       GLAM_DATA: /data
       MCP_PUBLIC_URL: https://mcp.example.org
       GLAM_SECRET: ${MCP_SECRET}
