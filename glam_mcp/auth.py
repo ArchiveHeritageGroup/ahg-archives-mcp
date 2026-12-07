@@ -229,16 +229,20 @@ Create and update scopes. You can revoke it there at any time, which disconnects
                                redirect_uri=params.redirect_uri,
                                redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
                                resource=params.resource, subject="key:" + _h(key)[:12])
-        self.store.q("INSERT INTO tokens (hash, kind, data, key, expires) VALUES (?, 'code', ?, ?, ?)",
-                     (_h(code), ac.model_dump_json(), self.store.enc(key), ac.expires_at))
+        self._store_code(ac, key)
         return RedirectResponse(construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state), status_code=302)
 
     # ── codes and tokens ──────────────────────────────────────────────────
+    def _store_code(self, ac: AuthorizationCode, key: str) -> None:
+        """Stored without the code itself, like tokens: only its hash finds it (audit SEC-10)."""
+        self.store.q("INSERT INTO tokens (hash, kind, data, key, expires) VALUES (?, 'code', ?, ?, ?)",
+                     (_h(ac.code), ac.model_copy(update={"code": ""}).model_dump_json(), self.store.enc(key), ac.expires_at))
+
     async def load_authorization_code(self, client: OAuthClientInformationFull, authorization_code: str) -> AuthorizationCode | None:
         rows = self.store.q("SELECT data FROM tokens WHERE hash = ? AND kind = 'code'", (_h(authorization_code),))
         if not rows:
             return None
-        ac = AuthorizationCode.model_validate_json(rows[0][0])
+        ac = AuthorizationCode.model_validate_json(rows[0][0]).model_copy(update={"code": authorization_code})
         return ac if ac.client_id == client.client_id and ac.expires_at >= time.time() else None
 
     def _issue(self, client_id: str, scopes: list[str], resource: str | None, subject: str | None, enc_key: str) -> OAuthToken:

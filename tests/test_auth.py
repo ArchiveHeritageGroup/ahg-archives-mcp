@@ -85,9 +85,16 @@ class SignIn(unittest.TestCase):
         code = "code-abc"
         ac = AuthorizationCode(code=code, scopes=[], expires_at=time.time() + 60, client_id="c1", code_challenge="x" * 43,
                                redirect_uri="https://assistant.example/cb", redirect_uri_provided_explicitly=True, subject="key:1")
-        self.store.q("INSERT INTO tokens (hash, kind, data, key, expires) VALUES (?, 'code', ?, ?, ?)",
-                     (auth._h(code), ac.model_dump_json(), self.store.enc(KEY), ac.expires_at))
+        self.p._store_code(ac, KEY)
         return ac
+
+    def test_code_stored_without_the_code(self):
+        ac = self._code()
+        self.assertNotIn(b"code-abc", open(self.path, "rb").read())
+        loaded = run(self.p.load_authorization_code(self.client, "code-abc"))
+        self.assertEqual(loaded.code, "code-abc")
+        tok = run(self.p.exchange_authorization_code(self.client, loaded))
+        self.assertTrue(tok.access_token)
 
     def test_tokens_stored_as_hashes_and_key_encrypted(self):
         tok = run(self.p.exchange_authorization_code(self.client, self._code()))
