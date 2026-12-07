@@ -626,6 +626,29 @@ class ToolAnnotationHints(unittest.TestCase):
             self.assertEqual(a.readOnlyHint, not t.name.startswith("propose_"), t.name)
 
 
+class NoSharedCookies(Base):
+    """Audit SEC-02: a cookie a catalogue sets on one caller's request is never
+    sent on any later request (all callers share one client)."""
+
+    def test_set_cookie_is_not_sent_back(self):
+        self.cat.routes[("GET", "cat.example.org/api/v2/descriptions/a")] = httpx.Response(
+            200, json={"data": {"title": "A", "slug": "a"}}, headers={"Set-Cookie": "symfony=secret-session; Path=/"})
+        self.cat.json("GET", "cat.example.org/api/v2/descriptions/b", {"data": {"title": "B", "slug": "b"}})
+        catalogue._client = httpx.Client(transport=httpx.MockTransport(self.cat), headers={"Accept": "application/json"},
+                                         cookies=keycheck.no_cookies())
+        server.get_record("a", ctx=None)
+        server.get_record("b", ctx=None)
+        self.assertTrue(self.cat.seen)
+        for q in self.cat.seen:
+            self.assertNotIn("cookie", {k.lower() for k in q.headers}, str(q.url))
+
+    def test_the_real_client_refuses_cookies(self):
+        jar = keycheck.no_cookies()
+        c = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, headers={"Set-Cookie": "x=1; Path=/"})), cookies=jar)
+        c.get("https://cat.example.org/a")
+        self.assertEqual(len(jar), 0)
+
+
 class RightsWithheld(Base):
     """Audit SEC-05 and SEC-06: withheld means no link to the files at all, and
     of two grants for the same act the stricter one wins, whatever the order."""

@@ -118,7 +118,7 @@ class CatalogueKeyChecker:
         if self.cache.get(h, 0) > time.time():
             return True
         try:
-            r = httpx.get(self.api_base + self.probe, timeout=10,
+            r = httpx.get(trust_env=False, url=self.api_base + self.probe, timeout=10,
                           headers={self.key_header: key, "Accept": "application/json", "User-Agent": self.user_agent})
             ok = r.status_code == 200
         except Exception:

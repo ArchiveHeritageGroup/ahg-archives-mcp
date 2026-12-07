@@ -35,11 +35,12 @@ from typing import Any
 
 import httpx
 
-from glam_mcp.keycheck import not_public as _not_public
+from glam_mcp.keycheck import CLIENT_OPTS, no_cookies, not_public as _not_public
 from glam_mcp.settings import _c, USER_AGENT
 
 
-_client = httpx.Client(timeout=20.0, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+_client = httpx.Client(timeout=20.0, headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+                       cookies=no_cookies(), **CLIENT_OPTS)
 
 
 class NotVisible(Exception):

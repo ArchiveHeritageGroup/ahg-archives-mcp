@@ -38,6 +38,7 @@ import ipaddress
 import socket
 import sys
 import time
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urlparse
 
 import httpx
@@ -47,6 +48,19 @@ import httpx
 # when the version changes.
 USER_AGENT = "AHG-GLAM-MCP/0.7 (+https://www.atom-extensions.com)"
 UA = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+
+
+def no_cookies() -> CookieJar:
+    """A cookie jar that keeps nothing. Every caller uses one shared client, so a
+    cookie a catalogue set for one caller's key would otherwise go out with the
+    next caller's request (audit SEC-02). The catalogue APIs are keyed, not
+    session-based, so nothing needs a cookie."""
+    return CookieJar(DefaultCookiePolicy(allowed_domains=[]))
+
+
+# Every outbound client: no cookies, and no proxy or certificate settings taken from
+# the environment (audit SEC-20).
+CLIENT_OPTS = {"trust_env": False}
 SAMPLE = 40
 
 
@@ -68,7 +82,7 @@ def detect_backend(public_base: str, key: str) -> str:
     for backend in ("openric", "atom-ahg", "atom-base"):
         path, header, probe, _ = BACKENDS[backend]
         try:
-            r = httpx.get(public_base + path + probe, headers={**UA, **({header: key} if key else {})}, timeout=15.0)
+            r = httpx.get(public_base + path + probe, headers={**UA, **({header: key} if key else {})}, timeout=15.0, **CLIENT_OPTS)
             if r.status_code in (200, 401, 403) and "json" in r.headers.get("content-type", ""):
                 if backend != "openric" or "openric" in r.text[:2000]:
                     return backend
@@ -141,7 +155,7 @@ def check(url: str, key: str, backend: str) -> str | None:
 
 
 def _check(url: str, key: str, backend: str) -> str | None:
-    with httpx.Client(timeout=20.0, headers=UA) as c:
+    with httpx.Client(timeout=20.0, headers=UA, cookies=no_cookies(), **CLIENT_OPTS) as c:
         if backend == "atom-ahg":
             h = {"X-API-Key": key}
             if c.get(url + "/api/v2/proposals", params={"mine": 0, "count": 1}, headers=h).status_code == 200:

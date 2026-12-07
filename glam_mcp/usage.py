@@ -116,7 +116,7 @@ def make_usage_route(api_base: str, key_header: str, user_agent: str, source: st
             return _page("Usage", _form(source, "Enter a key."), 400)
         # The catalogue decides: listing everyone's proposals needs an administrator or editor.
         try:
-            r = httpx.get(api_base + "/proposals", params={"mine": 0, "count": 200},
+            r = httpx.get(trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 200},
                           headers={key_header: key, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20)
         except httpx.HTTPError:
             return _page("Usage", _form(source, "The catalogue could not be reached. Try again later."), 503)

@@ -87,7 +87,7 @@ Each one lapses after {DEMO_DAYS} days. For administrators and editors of {html.
         form = await request.form()
         staff = str(form.get("staff_key", "")).strip()
         try:
-            r = httpx.get(api_base + "/proposals", params={"mine": 0, "count": 1},
+            r = httpx.get(trust_env=False, url=api_base + "/proposals", params={"mine": 0, "count": 1},
                           headers={key_header: staff, "User-Agent": user_agent, "Accept": "application/json"}, timeout=20)
         except httpx.HTTPError:
             return _page("Demo catalogues", _list("The catalogue could not be reached. Try again later.", True), 503)
